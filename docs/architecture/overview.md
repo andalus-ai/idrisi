@@ -76,6 +76,10 @@ The dependency-light `idrisi-jobs` crate owns provider- and storage-independent 
 
 Stores dataset metadata, layer definitions, source attribution, license, coverage, temporal validity, versions, publication state, and service capabilities. PostGIS is the initial metadata and spatial query store.
 
+### Rust catalog contracts (`idrisi-catalog`)
+
+The dependency-light `idrisi-catalog` crate owns serializable dataset and tile-catalog response contracts plus the allowlisted layer-to-tile-source resolver. HTTP handlers, SQLx row projections, SQL queries, and database-to-contract mapping remain in `idrisi-api`. The catalog crate must not acquire HTTP, SQLx, PostGIS, Tokio, or provider-client dependencies.
+
 ### Spatial storage
 
 PostgreSQL + PostGIS stores dynamic/editable features, operational metadata, geofences, and queryable vector datasets. Large immutable source archives and generated assets belong in filesystem/object storage, not database blobs by default.
