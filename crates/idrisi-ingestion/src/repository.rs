@@ -8,6 +8,8 @@ use sqlx::{FromRow, PgPool};
 use std::time::Duration;
 use uuid::Uuid;
 
+pub use idrisi_jobs::JobStage;
+
 #[derive(Debug, Clone, FromRow)]
 pub struct ClaimedJob {
     pub id: Uuid,
@@ -25,26 +27,14 @@ pub struct ClaimedJob {
     pub lease_token: Uuid,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JobStage {
-    Acquiring,
-    Checksum,
-    Inspecting,
-    Importing,
-    Validating,
-    Publishing,
-}
-
-impl JobStage {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Acquiring => "acquiring",
-            Self::Checksum => "checksum",
-            Self::Inspecting => "inspecting",
-            Self::Importing => "importing",
-            Self::Validating => "validating",
-            Self::Publishing => "publishing",
-        }
+fn stage_as_str(stage: JobStage) -> &'static str {
+    match stage {
+        JobStage::Acquiring => "acquiring",
+        JobStage::Checksum => "checksum",
+        JobStage::Inspecting => "inspecting",
+        JobStage::Importing => "importing",
+        JobStage::Validating => "validating",
+        JobStage::Publishing => "publishing",
     }
 }
 
@@ -203,7 +193,7 @@ impl JobRepository {
         )
         .bind(job_id)
         .bind(lease_token)
-        .bind(stage.as_str())
+        .bind(stage_as_str(stage))
         .bind(progress_percent)
         .execute(&self.pool)
         .await?;
@@ -335,5 +325,20 @@ fn ensure_one_row(rows: u64) -> Result<(), LeaseError> {
         Ok(())
     } else {
         Err(LeaseError::LeaseLost)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{stage_as_str, JobStage};
+
+    #[test]
+    fn maps_domain_stages_to_stable_persistence_values() {
+        assert_eq!(stage_as_str(JobStage::Acquiring), "acquiring");
+        assert_eq!(stage_as_str(JobStage::Checksum), "checksum");
+        assert_eq!(stage_as_str(JobStage::Inspecting), "inspecting");
+        assert_eq!(stage_as_str(JobStage::Importing), "importing");
+        assert_eq!(stage_as_str(JobStage::Validating), "validating");
+        assert_eq!(stage_as_str(JobStage::Publishing), "publishing");
     }
 }

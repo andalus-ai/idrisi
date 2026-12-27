@@ -1,10 +1,11 @@
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     routing::get,
     Json, Router,
 };
-use serde::Serialize;
+use idrisi_catalog::{tile_source_for_layer, DatasetSummary, DatasetTileCatalog, TileSource};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use std::{env, net::SocketAddr, time::Duration};
@@ -12,9 +13,29 @@ use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
 
+const DEFAULT_DATASET_PAGE_SIZE: u32 = 50;
+const MAX_DATASET_PAGE_SIZE: u32 = 100;
+
 #[derive(Clone)]
 struct AppState {
     pool: Option<PgPool>,
+}
+
+#[derive(Deserialize, Default)]
+struct DatasetListQuery {
+    limit: Option<u32>,
+    offset: Option<u32>,
+}
+
+impl DatasetListQuery {
+    fn bounded_values(&self) -> (i64, i64) {
+        let limit = self
+            .limit
+            .unwrap_or(DEFAULT_DATASET_PAGE_SIZE)
+            .clamp(1, MAX_DATASET_PAGE_SIZE);
+        let offset = self.offset.unwrap_or(0);
+        (i64::from(limit), i64::from(offset))
+    }
 }
 
 #[derive(Serialize)]
@@ -24,8 +45,8 @@ struct HealthResponse {
     version: &'static str,
 }
 
-#[derive(Serialize, sqlx::FromRow)]
-struct DatasetSummary {
+#[derive(sqlx::FromRow)]
+struct DatasetRecord {
     id: Uuid,
     slug: String,
     name: String,
@@ -36,35 +57,19 @@ struct DatasetSummary {
     updated_at: chrono::DateTime<chrono::Utc>,
 }
 
-
-#[derive(Serialize)]
-struct DatasetTileCatalog {
-    dataset_id: Uuid,
-    dataset_slug: String,
-    dataset_name: String,
-    domain: String,
-    version: String,
-    published_at: Option<chrono::DateTime<chrono::Utc>>,
-    feature_count: Option<i64>,
-    source_checksum: Option<String>,
-    attribution: String,
-    tilejson_base: String,
-    sources: Vec<TileSource>,
-}
-
-#[derive(Serialize)]
-struct TileSource {
-    layer_id: Uuid,
-    layer_slug: String,
-    name: String,
-    chart_domain: String,
-    geometry_type: Option<String>,
-    min_zoom: i16,
-    max_zoom: i16,
-    tile_source: String,
-    tilejson_url: String,
-    attribution: String,
-    style: Value,
+impl From<DatasetRecord> for DatasetSummary {
+    fn from(record: DatasetRecord) -> Self {
+        Self {
+            id: record.id,
+            slug: record.slug,
+            name: record.name,
+            description: record.description,
+            domain: record.domain,
+            status: record.status,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+        }
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -81,25 +86,6 @@ struct LayerRecord {
     metadata: Value,
 }
 
-fn martin_source_for_layer(slug: &str, metadata: &Value) -> Option<&'static str> {
-    if let Some(source) = metadata.get("tile_source").and_then(Value::as_str) {
-        return match source {
-            "osm_roads" => Some("osm_roads"),
-            "osm_places" => Some("osm_places"),
-            "osm_buildings" => Some("osm_buildings"),
-            "osm_water" => Some("osm_water"),
-            _ => None,
-        };
-    }
-    match slug {
-        "roads" | "osm_roads" => Some("osm_roads"),
-        "places" | "osm_places" | "pois" => Some("osm_places"),
-        "buildings" | "osm_buildings" => Some("osm_buildings"),
-        "water" | "osm_water" => Some("osm_water"),
-        _ => None,
-    }
-}
-
 async fn get_dataset_tile_catalog(
     State(state): State<AppState>,
     Path(dataset_slug): Path<String>,
@@ -108,7 +94,20 @@ async fn get_dataset_tile_catalog(
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     };
 
-    let dataset = sqlx::query_as::<_, (Uuid, String, String, String, String, Option<chrono::DateTime<chrono::Utc>>, Option<i64>, Option<String>, String)>(
+    let dataset = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            String,
+            String,
+            String,
+            String,
+            Option<chrono::DateTime<chrono::Utc>>,
+            Option<i64>,
+            Option<String>,
+            String,
+        ),
+    >(
         "SELECT d.id, d.slug, d.name, d.domain, v.version, v.published_at,
                 v.feature_count, v.source_checksum, COALESCE(s.attribution, 'Unknown attribution')
          FROM datasets d
@@ -145,7 +144,7 @@ async fn get_dataset_tile_catalog(
     let sources = layers
         .into_iter()
         .filter_map(|layer| {
-            let tile_source = martin_source_for_layer(&layer.slug, &layer.metadata)?;
+            let tile_source = tile_source_for_layer(&layer.slug, &layer.metadata)?;
             Some(TileSource {
                 layer_id: layer.id,
                 layer_slug: layer.slug,
@@ -156,7 +155,10 @@ async fn get_dataset_tile_catalog(
                 max_zoom: layer.max_zoom,
                 tile_source: tile_source.to_owned(),
                 tilejson_url: format!("/api/idrisi/tiles/{tile_source}"),
-                attribution: layer.attribution_override.clone().unwrap_or_else(|| dataset.8.clone()),
+                attribution: layer
+                    .attribution_override
+                    .clone()
+                    .unwrap_or_else(|| dataset.8.clone()),
                 style: layer.style,
             })
         })
@@ -206,21 +208,28 @@ async fn ready(State(state): State<AppState>) -> Result<Json<HealthResponse>, St
 
 async fn list_datasets(
     State(state): State<AppState>,
+    Query(query): Query<DatasetListQuery>,
 ) -> Result<Json<Vec<DatasetSummary>>, StatusCode> {
     let Some(pool) = state.pool else {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     };
-    let datasets = sqlx::query_as::<_, DatasetSummary>(
+    let (limit, offset) = query.bounded_values();
+    let datasets = sqlx::query_as::<_, DatasetRecord>(
         "SELECT id, slug, name, description, domain, status, created_at, updated_at
-         FROM datasets ORDER BY name ASC",
+         FROM datasets
+         WHERE status = 'published'
+         ORDER BY name ASC, id ASC
+         LIMIT $1 OFFSET $2",
     )
+    .bind(limit)
+    .bind(offset)
     .fetch_all(&pool)
     .await
     .map_err(|error| {
         tracing::error!(%error, "failed to list datasets");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-    Ok(Json(datasets))
+    Ok(Json(datasets.into_iter().map(DatasetSummary::from).collect()))
 }
 
 async fn get_dataset(
@@ -230,9 +239,9 @@ async fn get_dataset(
     let Some(pool) = state.pool else {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     };
-    let dataset = sqlx::query_as::<_, DatasetSummary>(
+    let dataset = sqlx::query_as::<_, DatasetRecord>(
         "SELECT id, slug, name, description, domain, status, created_at, updated_at
-         FROM datasets WHERE id = $1",
+         FROM datasets WHERE id = $1 AND status = 'published'",
     )
     .bind(dataset_id)
     .fetch_optional(&pool)
@@ -242,7 +251,7 @@ async fn get_dataset(
         StatusCode::INTERNAL_SERVER_ERROR
     })?
     .ok_or(StatusCode::NOT_FOUND)?;
-    Ok(Json(dataset))
+    Ok(Json(DatasetSummary::from(dataset)))
 }
 
 fn app(pool: Option<PgPool>) -> Router {
@@ -251,7 +260,10 @@ fn app(pool: Option<PgPool>) -> Router {
         .route("/health/ready", get(ready))
         .route("/v1/catalog/datasets", get(list_datasets))
         .route("/v1/catalog/datasets/{dataset_id}", get(get_dataset))
-        .route("/v1/catalog/datasets/{dataset_slug}/tile-catalog", get(get_dataset_tile_catalog))
+        .route(
+            "/v1/catalog/datasets/{dataset_slug}/tile-catalog",
+            get(get_dataset_tile_catalog),
+        )
         .with_state(AppState { pool })
 }
 
@@ -315,10 +327,12 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
-    use super::{app, martin_source_for_layer};
-    use serde_json::json;
     use axum::{body::Body, http::Request};
+    use serde_json::json;
     use tower::ServiceExt;
+
+    use super::{app, DatasetListQuery, DEFAULT_DATASET_PAGE_SIZE};
+    use idrisi_catalog::tile_source_for_layer;
 
     #[tokio::test]
     async fn liveness_endpoint_returns_alive() {
@@ -352,18 +366,49 @@ mod tests {
             axum::http::StatusCode::SERVICE_UNAVAILABLE
         );
     }
-}
+
+    #[test]
+    fn dataset_listing_uses_a_bounded_default_page() {
+        assert_eq!(
+            DatasetListQuery::default().bounded_values(),
+            (i64::from(DEFAULT_DATASET_PAGE_SIZE), 0)
+        );
+    }
+
+    #[test]
+    fn dataset_listing_clamps_page_size_and_preserves_offset() {
+        assert_eq!(
+            DatasetListQuery {
+                limit: Some(10_000),
+                offset: Some(250),
+            }
+            .bounded_values(),
+            (100, 250)
+        );
+        assert_eq!(
+            DatasetListQuery {
+                limit: Some(0),
+                offset: None,
+            }
+            .bounded_values(),
+            (1, 0)
+        );
+    }
+
     #[test]
     fn tile_source_mapping_is_allowlisted() {
-        assert_eq!(martin_source_for_layer("roads", &json!({})), Some("osm_roads"));
         assert_eq!(
-            martin_source_for_layer("custom", &json!({"tile_source":"osm_water"})),
+            tile_source_for_layer("roads", &json!({})),
+            Some("osm_roads")
+        );
+        assert_eq!(
+            tile_source_for_layer("custom", &json!({"tile_source":"osm_water"})),
             Some("osm_water")
         );
         assert_eq!(
-            martin_source_for_layer("custom", &json!({"tile_source":"private_schema.secret"})),
+            tile_source_for_layer("custom", &json!({"tile_source":"private_schema.secret"})),
             None
         );
-        assert_eq!(martin_source_for_layer("unknown", &json!({})), None);
+        assert_eq!(tile_source_for_layer("unknown", &json!({})), None);
     }
-
+}

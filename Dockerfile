@@ -8,6 +8,10 @@ COPY crates/idrisi-api/migrations crates/idrisi-api/migrations
 # Cargo resolves every workspace member even when building one selected package.
 COPY crates/idrisi-ingestion/Cargo.toml crates/idrisi-ingestion/Cargo.toml
 COPY crates/idrisi-ingestion/src crates/idrisi-ingestion/src
+COPY crates/idrisi-catalog/Cargo.toml crates/idrisi-catalog/Cargo.toml
+COPY crates/idrisi-catalog/src crates/idrisi-catalog/src
+COPY crates/idrisi-jobs/Cargo.toml crates/idrisi-jobs/Cargo.toml
+COPY crates/idrisi-jobs/src crates/idrisi-jobs/src
 
 RUN cargo build --release -p idrisi-api -p idrisi-ingestion --bins
 
