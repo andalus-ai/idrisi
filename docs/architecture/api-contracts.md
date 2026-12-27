@@ -20,6 +20,24 @@ Iket is the public gateway. Clients reach the configured public prefix on Iket, 
 |---|---|---|
 | GET | `/v1/catalog/datasets` | List catalog datasets |
 | GET | `/v1/catalog/datasets/{dataset_id}` | Retrieve a dataset |
+| GET | `/v1/catalog/datasets/{dataset_slug}/tile-catalog` | Resolve the published dataset version and approved tile sources |
+
+### Dataset listing
+
+`GET /v1/catalog/datasets` accepts optional query parameters:
+
+| Parameter | Default | Constraint | Meaning |
+|---|---:|---:|---|
+| `limit` | 50 | 1–100 (values above 100 are capped) | Maximum number of datasets returned |
+| `offset` | 0 | Unsigned 32-bit integer | Number of rows skipped |
+
+The response remains a JSON array of dataset summaries for compatibility with the initial client. Results use a deterministic `name ASC, id ASC` ordering so offset pagination does not reorder equal-name rows between requests. Invalid non-integer or negative values are rejected by query deserialization. The API intentionally bounds the default and maximum result size; cursor pagination can be introduced as a separately versioned contract if catalog scale later makes offsets unsuitable.
+
+Example:
+
+```http
+GET /v1/catalog/datasets?limit=25&offset=50
+```
 
 ## Vector tile delivery
 
@@ -103,14 +121,9 @@ Never return stack traces, database errors, credentials, or upstream provider er
 - Publish OpenAPI documents and representative examples.
 - Maintain contract tests for gateway and adapters.
 
-
 ## Version-aware tile catalog
 
 The catalog API exposes the currently published version and only its registered, enabled tile layers:
-
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/v1/catalog/datasets/{dataset_slug}/tile-catalog` | Resolve the published dataset version and its approved Martin sources |
 
 The response is a discovery document for clients; it does not proxy tile bytes. Each source includes its stable Martin source ID, TileJSON URL, layer zoom limits, geometry type, style metadata, and attribution. Clients should consume these URLs rather than hard-code Martin table names.
 
