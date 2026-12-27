@@ -53,7 +53,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
-          PGPASSWORD=idrisi_test psql "postgres://idrisi@localhost:5432/idrisi" \\
+          PGPASSWORD=idrisi_test psql "postgres://idrisi@localhost:5432/idrisi" \
             -v ON_ERROR_STOP=1 <<'SQL'
           CREATE ROLE martin_tiles LOGIN PASSWORD 'martin_test';
           CREATE ROLE idrisi_ingest LOGIN PASSWORD 'ingest_test';
