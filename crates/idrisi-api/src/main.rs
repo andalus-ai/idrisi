@@ -217,6 +217,7 @@ async fn list_datasets(
     let datasets = sqlx::query_as::<_, DatasetRecord>(
         "SELECT id, slug, name, description, domain, status, created_at, updated_at
          FROM datasets
+         WHERE status = 'published'
          ORDER BY name ASC, id ASC
          LIMIT $1 OFFSET $2",
     )
@@ -240,7 +241,7 @@ async fn get_dataset(
     };
     let dataset = sqlx::query_as::<_, DatasetRecord>(
         "SELECT id, slug, name, description, domain, status, created_at, updated_at
-         FROM datasets WHERE id = $1",
+         FROM datasets WHERE id = $1 AND status = 'published'",
     )
     .bind(dataset_id)
     .fetch_optional(&pool)
