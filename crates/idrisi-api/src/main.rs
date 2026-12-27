@@ -1,10 +1,10 @@
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     routing::get,
     Json, Router,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use std::{env, net::SocketAddr, time::Duration};
@@ -12,9 +12,29 @@ use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
 
+const DEFAULT_DATASET_PAGE_SIZE: u32 = 50;
+const MAX_DATASET_PAGE_SIZE: u32 = 100;
+
 #[derive(Clone)]
 struct AppState {
     pool: Option<PgPool>,
+}
+
+#[derive(Deserialize, Default)]
+struct DatasetListQuery {
+    limit: Option<u32>,
+    offset: Option<u32>,
+}
+
+impl DatasetListQuery {
+    fn bounded_values(&self) -> (i64, i64) {
+        let limit = self
+            .limit
+            .unwrap_or(DEFAULT_DATASET_PAGE_SIZE)
+            .clamp(1, MAX_DATASET_PAGE_SIZE);
+        let offset = self.offset.unwrap_or(0);
+        (i64::from(limit), i64::from(offset))
+    }
 }
 
 #[derive(Serialize)]
@@ -221,14 +241,20 @@ async fn ready(State(state): State<AppState>) -> Result<Json<HealthResponse>, St
 
 async fn list_datasets(
     State(state): State<AppState>,
+    Query(query): Query<DatasetListQuery>,
 ) -> Result<Json<Vec<DatasetSummary>>, StatusCode> {
     let Some(pool) = state.pool else {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     };
+    let (limit, offset) = query.bounded_values();
     let datasets = sqlx::query_as::<_, DatasetSummary>(
         "SELECT id, slug, name, description, domain, status, created_at, updated_at
-         FROM datasets ORDER BY name ASC",
+         FROM datasets
+         ORDER BY name ASC, id ASC
+         LIMIT $1 OFFSET $2",
     )
+    .bind(limit)
+    .bind(offset)
     .fetch_all(&pool)
     .await
     .map_err(|error| {
@@ -337,7 +363,7 @@ mod tests {
     use serde_json::json;
     use tower::ServiceExt;
 
-    use super::{app, martin_source_for_layer};
+    use super::{app, martin_source_for_layer, DatasetListQuery, DEFAULT_DATASET_PAGE_SIZE};
 
     #[tokio::test]
     async fn liveness_endpoint_returns_alive() {
@@ -369,6 +395,34 @@ mod tests {
         assert_eq!(
             response.status(),
             axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    #[test]
+    fn dataset_listing_uses_a_bounded_default_page() {
+        assert_eq!(
+            DatasetListQuery::default().bounded_values(),
+            (i64::from(DEFAULT_DATASET_PAGE_SIZE), 0)
+        );
+    }
+
+    #[test]
+    fn dataset_listing_clamps_page_size_and_preserves_offset() {
+        assert_eq!(
+            DatasetListQuery {
+                limit: Some(10_000),
+                offset: Some(250),
+            }
+            .bounded_values(),
+            (100, 250)
+        );
+        assert_eq!(
+            DatasetListQuery {
+                limit: Some(0),
+                offset: None,
+            }
+            .bounded_values(),
+            (1, 0)
         );
     }
 
