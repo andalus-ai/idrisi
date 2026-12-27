@@ -14,6 +14,8 @@ Iket is the public gateway. Clients reach the configured public prefix on Iket, 
 - Consistent errors with a machine-readable code, human-readable message, request ID, and optional validation details.
 - Bound all list sizes, geometry sizes, matrix dimensions, and execution time.
 
+The Rust response types for dataset summaries and tile catalogs live in the infrastructure-independent `idrisi-catalog` crate. The API adapter maps its SQLx row projections into these shared contracts; clients continue to receive the same JSON field names and shapes. The tile-source allowlist is also implemented and tested in that crate.
+
 ## Implemented catalog endpoints
 
 | Method | Path | Purpose |
