@@ -81,10 +81,22 @@ mod tests {
 
     #[test]
     fn resolves_legacy_layer_aliases() {
-        assert_eq!(tile_source_for_layer("roads", &json!({})), Some("osm_roads"));
-        assert_eq!(tile_source_for_layer("pois", &json!({})), Some("osm_places"));
-        assert_eq!(tile_source_for_layer("buildings", &json!({})), Some("osm_buildings"));
-        assert_eq!(tile_source_for_layer("water", &json!({})), Some("osm_water"));
+        assert_eq!(
+            tile_source_for_layer("roads", &json!({})),
+            Some("osm_roads")
+        );
+        assert_eq!(
+            tile_source_for_layer("pois", &json!({})),
+            Some("osm_places")
+        );
+        assert_eq!(
+            tile_source_for_layer("buildings", &json!({})),
+            Some("osm_buildings")
+        );
+        assert_eq!(
+            tile_source_for_layer("water", &json!({})),
+            Some("osm_water")
+        );
     }
 
     #[test]
