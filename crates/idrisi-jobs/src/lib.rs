@@ -40,7 +40,10 @@ impl std::fmt::Display for LeasePolicyError {
                 write!(formatter, "lease duration must be between 1 second and 24 hours")
             }
             Self::InvalidHeartbeatInterval => {
-                write!(formatter, "heartbeat interval must be positive and no more than half the lease")
+                write!(
+                    formatter,
+                    "heartbeat interval must be positive and no more than half the lease"
+                )
             }
         }
     }
