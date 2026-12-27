@@ -327,3 +327,18 @@ fn ensure_one_row(rows: u64) -> Result<(), LeaseError> {
         Err(LeaseError::LeaseLost)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{stage_as_str, JobStage};
+
+    #[test]
+    fn maps_domain_stages_to_stable_persistence_values() {
+        assert_eq!(stage_as_str(JobStage::Acquiring), "acquiring");
+        assert_eq!(stage_as_str(JobStage::Checksum), "checksum");
+        assert_eq!(stage_as_str(JobStage::Inspecting), "inspecting");
+        assert_eq!(stage_as_str(JobStage::Importing), "importing");
+        assert_eq!(stage_as_str(JobStage::Validating), "validating");
+        assert_eq!(stage_as_str(JobStage::Publishing), "publishing");
+    }
+}
