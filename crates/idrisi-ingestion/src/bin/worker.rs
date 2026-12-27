@@ -26,8 +26,7 @@ struct Config {
     allowed_hosts: HashSet<String>,
     max_source_bytes: u64,
     poll_interval: Duration,
-    lease_duration: Duration,
-    heartbeat_interval: Duration,
+    lease_policy: LeasePolicy,
     request_timeout: Duration,
     osmium_executable: PathBuf,
     inspection_timeout: Duration,
@@ -111,7 +110,7 @@ impl Config {
         let pg_database = env::var("PGDATABASE").unwrap_or_else(|_| "idrisi".to_owned());
         let pg_username = env::var("PGUSER").unwrap_or_else(|_| "idrisi_ingest".to_owned());
         let pg_password = env::var("PGPASSWORD")?;
-        LeasePolicy::new(lease_duration, heartbeat_interval)?;
+        let lease_policy = LeasePolicy::new(lease_duration, heartbeat_interval)?;
 
         if max_source_bytes == 0
             || poll_interval.is_zero()
@@ -133,8 +132,7 @@ impl Config {
             allowed_hosts,
             max_source_bytes,
             poll_interval,
-            lease_duration,
-            heartbeat_interval,
+            lease_policy,
             request_timeout,
             osmium_executable,
             inspection_timeout,
@@ -192,7 +190,7 @@ async fn main() -> Result<(), WorkerError> {
             result = repository.claim(
                 &config.worker_id,
                 Uuid::new_v4(),
-                config.lease_duration,
+                config.lease_policy.lease_duration(),
                 SUPPORTED_JOB_TYPES,
             ) => {
                 match result {
@@ -366,14 +364,14 @@ async fn process_job(
     };
 
     tokio::pin!(work);
-    let mut heartbeat = tokio::time::interval(config.heartbeat_interval);
+    let mut heartbeat = tokio::time::interval(config.lease_policy.heartbeat_interval());
     heartbeat.tick().await;
 
     let outcome: Result<Value, String> = loop {
         tokio::select! {
             result = &mut work => break result,
             _ = heartbeat.tick() => {
-                if let Err(error) = repository.heartbeat(job_id, lease_token, config.lease_duration).await {
+                if let Err(error) = repository.heartbeat(job_id, lease_token, config.lease_policy.lease_duration()).await {
                     warn!(job_id = %job_id, %error, "worker lost its lease; abandoning current handler");
                     let _ = tokio::fs::remove_dir_all(&attempt_dir).await;
                     return;
