@@ -403,13 +403,13 @@ mod tests {
             Some("osm_roads")
         );
         assert_eq!(
-            martin_source_for_layer("custom", &json!({"tile_source":"osm_water"})),
+            tile_source_for_layer("custom", &json!({"tile_source":"osm_water"})),
             Some("osm_water")
         );
         assert_eq!(
-            martin_source_for_layer("custom", &json!({"tile_source":"private_schema.secret"})),
+            tile_source_for_layer("custom", &json!({"tile_source":"private_schema.secret"})),
             None
         );
-        assert_eq!(martin_source_for_layer("unknown", &json!({})), None);
+        assert_eq!(tile_source_for_layer("unknown", &json!({})), None);
     }
 }
