@@ -115,7 +115,6 @@ impl Config {
 
         if max_source_bytes == 0
             || poll_interval.is_zero()
-            || heartbeat_interval.is_zero()
             || request_timeout.is_zero()
             || inspection_timeout.is_zero()
             || import_timeout.is_zero()
