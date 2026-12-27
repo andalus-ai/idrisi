@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/idrisi-api", "crates/idrisi-ingestion", "crates/idrisi-jobs"]
+members = ["crates/idrisi-api", "crates/idrisi-catalog", "crates/idrisi-ingestion", "crates/idrisi-jobs"]
 resolver = "2"
 
 [workspace.package]
