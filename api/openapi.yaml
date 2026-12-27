@@ -1,0 +1,254 @@
+openapi: 3.1.0
+info:
+  title: Idrisi Catalog API
+  version: 1.0.0
+  summary: Versioned public read contract for Idrisi dataset and tile catalog endpoints.
+  description: |
+    This specification documents the catalog and health endpoints currently
+    implemented by Idrisi. It is the canonical contract for these endpoints.
+    Future spatial query, routing, geocoding, raster, and offline APIs must be
+    added through reviewed, versioned contract changes before implementation
+    or SDK generation.
+
+    Coordinates exchanged by future geospatial operations use WGS 84
+    (EPSG:4326) by default and GeoJSON longitude-latitude order. Distance
+    fields must declare units and a calculation model.
+servers:
+  - url: /
+    description: Relative to the Idrisi API origin or the configured Iket route.
+tags:
+  - name: Health
+  - name: Catalog
+paths:
+  /health/live:
+    get:
+      tags: [Health]
+      operationId: getLiveness
+      summary: Check whether the API process is alive.
+      responses:
+        '200':
+          description: Process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /health/ready:
+    get:
+      tags: [Health]
+      operationId: getReadiness
+      summary: Check whether the API can reach its database dependency.
+      responses:
+        '200':
+          description: API is ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
+          description: Database dependency is unavailable.
+  /v1/catalog/datasets:
+    get:
+      tags: [Catalog]
+      operationId: listPublishedDatasets
+      summary: List published datasets.
+      description: |
+        Only datasets with status published are visible. Results are ordered
+        by name and then ID. Offset pagination is bounded to 1–100 items per
+        page; the default page size is 50.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Requested page size; values are clamped to 1–100.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          description: Number of records to skip.
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Published dataset summaries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DatasetSummary'
+        '503':
+          description: Database dependency is unavailable.
+  /v1/catalog/datasets/{dataset_id}:
+    get:
+      tags: [Catalog]
+      operationId: getPublishedDataset
+      summary: Retrieve a published dataset by ID.
+      description: Unpublished and unknown datasets both return 404.
+      parameters:
+        - name: dataset_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Published dataset summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetSummary'
+        '404':
+          description: Dataset does not exist or is not published.
+        '503':
+          description: Database dependency is unavailable.
+  /v1/catalog/datasets/{dataset_slug}/tile-catalog:
+    get:
+      tags: [Catalog]
+      operationId: getPublishedDatasetTileCatalog
+      summary: Retrieve the published tile catalog for a dataset.
+      description: Returns enabled, supported tile sources for the latest published dataset version.
+      parameters:
+        - name: dataset_slug
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Published dataset tile catalog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetTileCatalog'
+        '404':
+          description: Dataset has no published version or is not published.
+        '503':
+          description: Database dependency is unavailable.
+components:
+  schemas:
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status, service, version]
+      properties:
+        status:
+          type: string
+          enum: [alive, ready]
+        service:
+          type: string
+          const: idrisi-api
+        version:
+          type: string
+    DatasetSummary:
+      type: object
+      additionalProperties: false
+      required: [id, slug, name, domain, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+        description:
+          type: [string, 'null']
+        domain:
+          type: string
+        status:
+          type: string
+          const: published
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    DatasetTileCatalog:
+      type: object
+      additionalProperties: false
+      required:
+        - dataset_id
+        - dataset_slug
+        - dataset_name
+        - domain
+        - version
+        - attribution
+        - tilejson_base
+        - sources
+      properties:
+        dataset_id:
+          type: string
+          format: uuid
+        dataset_slug:
+          type: string
+        dataset_name:
+          type: string
+        domain:
+          type: string
+        version:
+          type: string
+        published_at:
+          type: [string, 'null']
+          format: date-time
+        feature_count:
+          type: [integer, 'null']
+          minimum: 0
+        source_checksum:
+          type: [string, 'null']
+        attribution:
+          type: string
+        tilejson_base:
+          type: string
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/TileSource'
+    TileSource:
+      type: object
+      additionalProperties: false
+      required:
+        - layer_id
+        - layer_slug
+        - name
+        - chart_domain
+        - min_zoom
+        - max_zoom
+        - tile_source
+        - tilejson_url
+        - attribution
+        - style
+      properties:
+        layer_id:
+          type: string
+          format: uuid
+        layer_slug:
+          type: string
+        name:
+          type: string
+        chart_domain:
+          type: string
+        geometry_type:
+          type: [string, 'null']
+        min_zoom:
+          type: integer
+        max_zoom:
+          type: integer
+        tile_source:
+          type: string
+          description: Allowlisted Martin source identifier, not an arbitrary SQL identifier.
+        tilejson_url:
+          type: string
+        attribution:
+          type: string
+        style:
+          type: object
+          additionalProperties: true
