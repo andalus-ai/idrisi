@@ -4,9 +4,7 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use idrisi_catalog::{
-    tile_source_for_layer, DatasetSummary, DatasetTileCatalog, TileSource,
-};
+use idrisi_catalog::{tile_source_for_layer, DatasetSummary, DatasetTileCatalog, TileSource};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{postgres::PgPoolOptions, PgPool};
