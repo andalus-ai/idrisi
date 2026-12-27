@@ -4,6 +4,9 @@ use axum::{
     routing::get,
     Json, Router,
 };
+use idrisi_catalog::{
+    tile_source_for_layer, DatasetSummary, DatasetTileCatalog, TileSource,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{postgres::PgPoolOptions, PgPool};
@@ -44,8 +47,8 @@ struct HealthResponse {
     version: &'static str,
 }
 
-#[derive(Serialize, sqlx::FromRow)]
-struct DatasetSummary {
+#[derive(sqlx::FromRow)]
+struct DatasetRecord {
     id: Uuid,
     slug: String,
     name: String,
@@ -56,34 +59,19 @@ struct DatasetSummary {
     updated_at: chrono::DateTime<chrono::Utc>,
 }
 
-#[derive(Serialize)]
-struct DatasetTileCatalog {
-    dataset_id: Uuid,
-    dataset_slug: String,
-    dataset_name: String,
-    domain: String,
-    version: String,
-    published_at: Option<chrono::DateTime<chrono::Utc>>,
-    feature_count: Option<i64>,
-    source_checksum: Option<String>,
-    attribution: String,
-    tilejson_base: String,
-    sources: Vec<TileSource>,
-}
-
-#[derive(Serialize)]
-struct TileSource {
-    layer_id: Uuid,
-    layer_slug: String,
-    name: String,
-    chart_domain: String,
-    geometry_type: Option<String>,
-    min_zoom: i16,
-    max_zoom: i16,
-    tile_source: String,
-    tilejson_url: String,
-    attribution: String,
-    style: Value,
+impl From<DatasetRecord> for DatasetSummary {
+    fn from(record: DatasetRecord) -> Self {
+        Self {
+            id: record.id,
+            slug: record.slug,
+            name: record.name,
+            description: record.description,
+            domain: record.domain,
+            status: record.status,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+        }
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -98,25 +86,6 @@ struct LayerRecord {
     attribution_override: Option<String>,
     style: Value,
     metadata: Value,
-}
-
-fn martin_source_for_layer(slug: &str, metadata: &Value) -> Option<&'static str> {
-    if let Some(source) = metadata.get("tile_source").and_then(Value::as_str) {
-        return match source {
-            "osm_roads" => Some("osm_roads"),
-            "osm_places" => Some("osm_places"),
-            "osm_buildings" => Some("osm_buildings"),
-            "osm_water" => Some("osm_water"),
-            _ => None,
-        };
-    }
-    match slug {
-        "roads" | "osm_roads" => Some("osm_roads"),
-        "places" | "osm_places" | "pois" => Some("osm_places"),
-        "buildings" | "osm_buildings" => Some("osm_buildings"),
-        "water" | "osm_water" => Some("osm_water"),
-        _ => None,
-    }
 }
 
 async fn get_dataset_tile_catalog(
@@ -177,7 +146,7 @@ async fn get_dataset_tile_catalog(
     let sources = layers
         .into_iter()
         .filter_map(|layer| {
-            let tile_source = martin_source_for_layer(&layer.slug, &layer.metadata)?;
+            let tile_source = tile_source_for_layer(&layer.slug, &layer.metadata)?;
             Some(TileSource {
                 layer_id: layer.id,
                 layer_slug: layer.slug,
@@ -247,7 +216,7 @@ async fn list_datasets(
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     };
     let (limit, offset) = query.bounded_values();
-    let datasets = sqlx::query_as::<_, DatasetSummary>(
+    let datasets = sqlx::query_as::<_, DatasetRecord>(
         "SELECT id, slug, name, description, domain, status, created_at, updated_at
          FROM datasets
          ORDER BY name ASC, id ASC
@@ -261,7 +230,7 @@ async fn list_datasets(
         tracing::error!(%error, "failed to list datasets");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-    Ok(Json(datasets))
+    Ok(Json(datasets.into_iter().map(DatasetSummary::from).collect()))
 }
 
 async fn get_dataset(
@@ -271,7 +240,7 @@ async fn get_dataset(
     let Some(pool) = state.pool else {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     };
-    let dataset = sqlx::query_as::<_, DatasetSummary>(
+    let dataset = sqlx::query_as::<_, DatasetRecord>(
         "SELECT id, slug, name, description, domain, status, created_at, updated_at
          FROM datasets WHERE id = $1",
     )
@@ -283,7 +252,7 @@ async fn get_dataset(
         StatusCode::INTERNAL_SERVER_ERROR
     })?
     .ok_or(StatusCode::NOT_FOUND)?;
-    Ok(Json(dataset))
+    Ok(Json(DatasetSummary::from(dataset)))
 }
 
 fn app(pool: Option<PgPool>) -> Router {
@@ -363,7 +332,8 @@ mod tests {
     use serde_json::json;
     use tower::ServiceExt;
 
-    use super::{app, martin_source_for_layer, DatasetListQuery, DEFAULT_DATASET_PAGE_SIZE};
+    use super::{app, DatasetListQuery, DEFAULT_DATASET_PAGE_SIZE};
+    use idrisi_catalog::tile_source_for_layer;
 
     #[tokio::test]
     async fn liveness_endpoint_returns_alive() {
@@ -429,7 +399,7 @@ mod tests {
     #[test]
     fn tile_source_mapping_is_allowlisted() {
         assert_eq!(
-            martin_source_for_layer("roads", &json!({})),
+            tile_source_for_layer("roads", &json!({})),
             Some("osm_roads")
         );
         assert_eq!(
