@@ -18,8 +18,7 @@ struct Config {
     database_url: String,
     worker_id: String,
     poll_interval: Duration,
-    lease_duration: Duration,
-    heartbeat_interval: Duration,
+    lease_policy: LeasePolicy,
 }
 
 impl Config {
@@ -45,13 +44,12 @@ impl Config {
         if worker_id.trim().is_empty() || poll_interval.is_zero() {
             return Err("publisher identity and poll interval must be valid".into());
         }
-        LeasePolicy::new(lease_duration, heartbeat_interval)?;
+        let lease_policy = LeasePolicy::new(lease_duration, heartbeat_interval)?;
         Ok(Self {
             database_url,
             worker_id,
             poll_interval,
-            lease_duration,
-            heartbeat_interval,
+            lease_policy,
         })
     }
 }
@@ -92,7 +90,7 @@ async fn main() -> Result<(), PublisherError> {
             result = repository.claim(
                 &config.worker_id,
                 Uuid::new_v4(),
-                config.lease_duration,
+                config.lease_policy.lease_duration(),
                 SUPPORTED_JOB_TYPES,
             ) => {
                 match result {
@@ -200,14 +198,14 @@ async fn process_job(
     };
 
     tokio::pin!(work);
-    let mut heartbeat = tokio::time::interval(config.heartbeat_interval);
+    let mut heartbeat = tokio::time::interval(config.lease_policy.heartbeat_interval());
     heartbeat.tick().await;
 
     let outcome: Result<Value, String> = loop {
         tokio::select! {
             result = &mut work => break result,
             _ = heartbeat.tick() => {
-                if let Err(error) = repository.heartbeat(job_id, lease_token, config.lease_duration).await {
+                if let Err(error) = repository.heartbeat(job_id, lease_token, config.lease_policy.lease_duration()).await {
                     warn!(job_id = %job_id, %error, "publisher lost its lease; abandoning publication handler");
                     return;
                 }
