@@ -97,7 +97,16 @@ export class IdrisiClient {
     this.headers.set("Accept", "application/json");
   }
 
-  listDatasets(options: ListDatasetsOptions = {}, signal?: AbortSignal): Promise<DatasetSummary[]> {
+  listDatasets(signal?: AbortSignal): Promise<DatasetSummary[]>;
+  listDatasets(options?: ListDatasetsOptions, signal?: AbortSignal): Promise<DatasetSummary[]>;
+  listDatasets(
+    optionsOrSignal: ListDatasetsOptions | AbortSignal = {},
+    signal?: AbortSignal,
+  ): Promise<DatasetSummary[]> {
+    // Preserve the original listDatasets(signal) call shape while adding pagination.
+    const isSignal = "aborted" in optionsOrSignal && typeof optionsOrSignal.addEventListener === "function";
+    const options = isSignal ? {} : optionsOrSignal as ListDatasetsOptions;
+    const requestSignal = isSignal ? optionsOrSignal as AbortSignal : signal;
     const query = new URLSearchParams();
     if (options.limit !== undefined) {
       this.assertNonNegativeInteger(options.limit, "limit");
@@ -107,8 +116,9 @@ export class IdrisiClient {
       this.assertNonNegativeInteger(options.offset, "offset");
       query.set("offset", String(options.offset));
     }
-    const suffix = query.size ? `?${query.toString()}` : "";
-    return this.request<DatasetSummary[]>(`/v1/catalog/datasets${suffix}`, signal);
+    const queryString = query.toString();
+    const suffix = queryString ? `?${queryString}` : "";
+    return this.request<DatasetSummary[]>(`/v1/catalog/datasets${suffix}`, requestSignal);
   }
 
   getDataset(id: string, signal?: AbortSignal): Promise<DatasetSummary> {
