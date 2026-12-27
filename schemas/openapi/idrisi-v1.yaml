@@ -1,0 +1,379 @@
+openapi: 3.1.0
+info:
+  title: Idrisi Public Geospatial API
+  version: 1.0.0
+  summary: Canonical HTTP contract for the initial Idrisi catalog and vector-tile surface.
+  description: |
+    This document is the canonical contract for the first supported Idrisi API
+    surface. It covers published dataset discovery, dataset tile-catalog
+    discovery, and the public Martin TileJSON/vector-tile proxy routes.
+
+    The configured server URL is the public Iket prefix. Deployments may use
+    another host or prefix. Martin is an internal upstream and must not be
+    exposed as a public origin. Authentication is deployment policy enforced
+    at the gateway; clients must follow the deployment's documented scheme.
+servers:
+  - url: https://maps.example.com/api/idrisi
+    description: Example public Iket prefix; replace with the deployment URL.
+tags:
+  - name: Catalog
+    description: Published dataset and layer discovery.
+  - name: Tiles
+    description: Public TileJSON metadata and Mapbox Vector Tile delivery.
+paths:
+  /v1/catalog/datasets:
+    get:
+      operationId: listDatasets
+      tags: [Catalog]
+      summary: List published datasets
+      description: |
+        Returns published datasets only, ordered by name ascending and then
+        UUID ascending. The response is a JSON array (not an envelope).
+        The default limit is 50. The server clamps limit to the inclusive
+        range 1..100; offset defaults to 0. Invalid unsigned integer query
+        values are rejected by query deserialization.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Requested page size. Values are clamped to 1 through 100.
+          schema:
+            type: integer
+            format: int32
+            minimum: 0
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          description: Number of rows to skip.
+          schema:
+            type: integer
+            format: int32
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Published datasets, possibly an empty array.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DatasetSummary'
+              examples:
+                empty:
+                  summary: No published datasets
+                  value: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/catalog/datasets/{dataset_id}:
+    get:
+      operationId: getDataset
+      tags: [Catalog]
+      summary: Get a published dataset by ID
+      description: |
+        Returns a published dataset. An unknown UUID and an unpublished
+        dataset both return 404, so publication state is not disclosed.
+      parameters:
+        - name: dataset_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Dataset metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetSummary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/catalog/datasets/{dataset_slug}/tile-catalog:
+    get:
+      operationId: getDatasetTileCatalog
+      tags: [Catalog]
+      summary: Get the current published tile catalog for a dataset
+      description: |
+        Resolves the dataset's current published version and returns only
+        enabled catalog layers that map to an allowlisted Martin source.
+        This endpoint describes tile sources; it does not proxy tile bytes.
+        Unknown, unpublished, or not-yet-published datasets return 404.
+      parameters:
+        - name: dataset_slug
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Current published dataset version and approved tile sources.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetTileCatalog'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /tiles/{source}:
+    get:
+      operationId: getTileJson
+      tags: [Tiles]
+      summary: Get TileJSON metadata for an approved vector-tile source
+      description: |
+        Public Iket route to the internal Martin TileJSON endpoint. The
+        returned TileJSON tile URLs must be interpreted relative to the
+        configured public Idrisi prefix. Clients must not call Martin's
+        private hostname directly.
+      parameters:
+        - name: source
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [osm_roads, osm_places, osm_buildings, osm_water]
+      responses:
+        '200':
+          description: TileJSON metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TileJson'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          description: Tile upstream returned an invalid or unavailable response.
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /tiles/{source}/{z}/{x}/{y}:
+    get:
+      operationId: getVectorTile
+      tags: [Tiles]
+      summary: Get a Mapbox Vector Tile
+      description: |
+        Public Iket route to Martin. The tile matrix is WebMercatorQuad / XYZ.
+        The response body is a binary Mapbox Vector Tile protobuf payload.
+      parameters:
+        - name: source
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [osm_roads, osm_places, osm_buildings, osm_water]
+        - name: z
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+        - name: x
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+        - name: y
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        '200':
+          description: Vector tile protobuf.
+          content:
+            application/vnd.mapbox-vector-tile:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          description: Tile upstream returned an invalid or unavailable response.
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+components:
+  schemas:
+    DatasetSummary:
+      type: object
+      additionalProperties: false
+      required: [id, slug, name, domain, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+        description:
+          type: [string, 'null']
+        domain:
+          type: string
+        status:
+          type: string
+          description: Publication status as stored by the catalog. Public list/get operations return published records only.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    DatasetTileCatalog:
+      type: object
+      additionalProperties: false
+      required:
+        - dataset_id
+        - dataset_slug
+        - dataset_name
+        - domain
+        - version
+        - published_at
+        - feature_count
+        - source_checksum
+        - attribution
+        - tilejson_base
+        - sources
+      properties:
+        dataset_id:
+          type: string
+          format: uuid
+        dataset_slug:
+          type: string
+        dataset_name:
+          type: string
+        domain:
+          type: string
+        version:
+          type: string
+        published_at:
+          type: [string, 'null']
+          format: date-time
+        feature_count:
+          type: [integer, 'null']
+          format: int64
+        source_checksum:
+          type: [string, 'null']
+        attribution:
+          type: string
+        tilejson_base:
+          type: string
+          description: Public tile prefix relative to the configured gateway origin.
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/TileSource'
+    TileSource:
+      type: object
+      additionalProperties: false
+      required:
+        - layer_id
+        - layer_slug
+        - name
+        - chart_domain
+        - geometry_type
+        - min_zoom
+        - max_zoom
+        - tile_source
+        - tilejson_url
+        - attribution
+        - style
+      properties:
+        layer_id:
+          type: string
+          format: uuid
+        layer_slug:
+          type: string
+        name:
+          type: string
+        chart_domain:
+          type: string
+        geometry_type:
+          type: [string, 'null']
+        min_zoom:
+          type: integer
+          format: int16
+        max_zoom:
+          type: integer
+          format: int16
+        tile_source:
+          type: string
+          enum: [osm_roads, osm_places, osm_buildings, osm_water]
+        tilejson_url:
+          type: string
+          description: Public TileJSON path relative to the configured gateway prefix.
+        attribution:
+          type: string
+        style:
+          description: JSON style metadata associated with the catalog layer.
+    TileJson:
+      type: object
+      description: |
+        TileJSON metadata returned by Martin. Additional standard TileJSON
+        properties are preserved for forward compatibility.
+      properties:
+        tilejson:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        version:
+          type: string
+        attribution:
+          type: string
+        scheme:
+          type: string
+          enum: [xyz, tms]
+        tiles:
+          type: array
+          items:
+            type: string
+        minzoom:
+          type: number
+        maxzoom:
+          type: number
+        bounds:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items:
+            type: number
+          description: west, south, east, north longitude/latitude bounds.
+        center:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+          description: longitude, latitude, zoom.
+        vector_layers:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+      additionalProperties: true
+  responses:
+    BadRequest:
+      description: Request path or query parameters could not be deserialized.
+    NotFound:
+      description: Resource not found or not publicly available.
+    InternalServerError:
+      description: Internal catalog failure. No database details or stack traces are exposed.
+    ServiceUnavailable:
+      description: Required catalog database or tile upstream is unavailable.

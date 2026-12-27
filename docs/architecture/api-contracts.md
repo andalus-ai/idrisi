@@ -1,18 +1,18 @@
 # Initial API Contracts
 
-This document establishes proposed public API shapes. Exact OpenAPI schemas will be added before the first API release.
+This document establishes the API contract policy and explains the initial public surface. The machine-readable, canonical OpenAPI 3.1 document for the currently implemented catalog and tile endpoints is [`schemas/openapi/idrisi-v1.yaml`](../../schemas/openapi/idrisi-v1.yaml). Keep this document aligned with that specification; do not maintain independent endpoint or schema definitions in SDK repositories.
 
 Iket is the public gateway. Clients reach the configured public prefix on Iket, which routes control-plane requests to the private Idrisi domain API and vector-tile requests directly to the private Martin service. Iket handles edge authentication and traffic policies when explicitly configured; Idrisi remains responsible for domain validation and tenant/resource authorization. Never trust identity headers supplied directly by clients.
 
-## Principles
+## Contract source of truth
 
-- Base path: `/v1` for Idrisi domain APIs.
-- JSON for control-plane and feature APIs; standard binary/media responses for tiles and package downloads.
-- WGS 84 longitude/latitude for GeoJSON-facing coordinate values.
-- Explicit units, coordinate order, CRS, dataset version, and timestamps.
-- Stable Idrisi response types independent of backend engines.
-- Consistent errors with a machine-readable code, human-readable message, request ID, and optional validation details.
-- Bound all list sizes, geometry sizes, matrix dimensions, and execution time.
+- OpenAPI version: 3.1.0.
+- Canonical file: `schemas/openapi/idrisi-v1.yaml`.
+- The `servers` entry is an example deployment URL. SDKs must allow the base URL to be configured.
+- Idrisi owns the contract. TypeScript, Java, Dart, and other SDKs consume a pinned version of this document or a published contract artifact.
+- Generated code must be reproducible and isolated from hand-written SDK facades.
+- Do not add an SDK operation until its endpoint and response semantics are present in the canonical contract and implemented by the service or gateway.
+- Authentication is deployment-specific gateway policy. Do not assume a universal API-key or bearer-token requirement from this document alone.
 
 The Rust response types for dataset summaries and tile catalogs live in the infrastructure-independent `idrisi-catalog` crate. The API adapter maps its SQLx row projections into these shared contracts; clients continue to receive the same JSON field names and shapes. The tile-source allowlist is also implemented and tested in that crate.
 
@@ -20,26 +20,11 @@ The Rust response types for dataset summaries and tile catalogs live in the infr
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/v1/catalog/datasets` | List catalog datasets |
-| GET | `/v1/catalog/datasets/{dataset_id}` | Retrieve a dataset |
+| GET | `/v1/catalog/datasets` | List published catalog datasets |
+| GET | `/v1/catalog/datasets/{dataset_id}` | Retrieve a published dataset by UUID |
 | GET | `/v1/catalog/datasets/{dataset_slug}/tile-catalog` | Resolve the published dataset version and approved tile sources |
 
-### Dataset listing
-
-`GET /v1/catalog/datasets` accepts optional query parameters:
-
-| Parameter | Default | Constraint | Meaning |
-|---|---:|---:|---|
-| `limit` | 50 | 1–100 (values above 100 are capped) | Maximum number of datasets returned |
-| `offset` | 0 | Unsigned 32-bit integer | Number of rows skipped |
-
-The response remains a JSON array of dataset summaries for compatibility with the initial client. Results use a deterministic `name ASC, id ASC` ordering so offset pagination does not reorder equal-name rows between requests. Invalid non-integer or negative values are rejected by query deserialization. The API intentionally bounds the default and maximum result size; cursor pagination can be introduced as a separately versioned contract if catalog scale later makes offsets unsuitable.
-
-Example:
-
-```http
-GET /v1/catalog/datasets?limit=25&offset=50
-```
+The dataset listing accepts optional `limit` and `offset` query parameters. The default limit is 50; the server clamps the limit to 1–100 and defaults offset to 0. Results are a JSON array, ordered by `name ASC, id ASC`. Public listing and lookup expose published datasets only. An unpublished dataset is indistinguishable from an unknown ID and returns 404.
 
 ## Vector tile delivery
 
@@ -47,20 +32,22 @@ Martin is the internal MVT engine. It is not a public gateway and its port must 
 
 | Public method | Public path | Upstream |
 |---|---|---|
-| GET | `/api/idrisi/tiles/{source}` | Martin TileJSON `/{source}` |
-| GET | `/api/idrisi/tiles/{source}/{z}/{x}/{y}` | Martin MVT `/{source}/{z}/{x}/{y}` |
+| GET | `/tiles/{source}` | Martin TileJSON `/{source}` |
+| GET | `/tiles/{source}/{z}/{x}/{y}` | Martin MVT `/{source}/{z}/{x}/{y}` |
+
+The public paths above are relative to the configured Iket prefix. For example, a deployment with prefix `/api/idrisi` exposes `/api/idrisi/tiles/{source}`.
 
 - Tile matrix is WebMercatorQuad / XYZ unless a source explicitly documents otherwise.
 - MVT responses are binary protobuf; clients should use TileJSON metadata to discover layer names, bounds, zoom range, and tile URL.
 - Only PostGIS tables in the dedicated `tiles` schema are eligible for automatic publication.
 - Martin uses a dedicated read-only database role. Never connect Martin with the catalog migration owner in production.
 - Do not publish catalog tables or arbitrary application schemas as tile sources.
-- Source identifiers are derived from Martin's configured table discovery; Idrisi will add stable catalog-to-tile source mapping before the first public data release.
+- Source identifiers are allowlisted: `osm_roads`, `osm_places`, `osm_buildings`, and `osm_water`.
 - Tile routes require Iket authentication/policy consistent with the dataset's visibility. Martin itself does not provide Idrisi tenant authorization.
 
 The tile endpoints are an engine integration contract, not a claim that production Indonesia tile data is already loaded. The `tiles` schema is initially empty.
 
-## Planned endpoints
+## Planned endpoints (not yet part of the v1 OpenAPI contract)
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -79,7 +66,9 @@ The tile endpoints are an engine integration contract, not a claim that producti
 
 PMTiles may be served as a static archive with range requests rather than unpacked into individual XYZ endpoints.
 
-## Route request (conceptual)
+## Future API design guidance
+
+### Route request (conceptual; not implemented)
 
 ```json
 {
@@ -93,26 +82,17 @@ PMTiles may be served as a static archive with range requests rather than unpack
 
 A route response should expose normalized geometry, distance, duration, legs, maneuvers/instructions when requested, warnings, and the routing dataset/graph version. Do not leak raw Valhalla response objects as the public contract.
 
-## Geocoding
+### Geocoding (conceptual; not implemented)
 
 Search supports query text, optional geographic bias/bounds, language, result limit, and dataset/provider preferences where authorized. Reverse lookup accepts a coordinate and optional zoom/detail hint. Results include a stable Idrisi result ID, label, coordinate, feature type, confidence where meaningful, source attribution, and data version.
 
-## Dataset and layer discovery
+### Dataset and layer discovery
 
 Dataset records expose ID, name, domain, provider, version, extent, temporal coverage, CRS, license, attribution, status, and update timestamp. Layer records reference a dataset version and include type, style reference, zoom/scale limits, and access policy.
 
-## Error format (conceptual)
+## Error handling and status codes
 
-```json
-{
-  "error": {
-    "code": "INVALID_COORDINATE",
-    "message": "Coordinate is outside the supported range.",
-    "request_id": "req_...",
-    "details": []
-  }
-}
-```
+The currently implemented Rust catalog handlers return HTTP status codes for common failures. They do not yet emit a shared structured JSON error envelope. SDKs must preserve HTTP status and response body without assuming a stable machine-readable error code until that envelope is implemented and added to OpenAPI.
 
 Never return stack traces, database errors, credentials, or upstream provider errors to clients.
 
@@ -122,39 +102,13 @@ Never return stack traces, database errors, credentials, or upstream provider er
 - Breaking changes require a new version or an explicitly documented migration.
 - Publish OpenAPI documents and representative examples.
 - Maintain contract tests for gateway and adapters.
+- Update the canonical OpenAPI file in the same change as a handler contract change.
+- Run an OpenAPI 3.1 validator in CI and review generated SDK diffs before release.
 
 ## Version-aware tile catalog
 
-The catalog API exposes the currently published version and only its registered, enabled tile layers:
-
-The response is a discovery document for clients; it does not proxy tile bytes. Each source includes its stable Martin source ID, TileJSON URL, layer zoom limits, geometry type, style metadata, and attribution. Clients should consume these URLs rather than hard-code Martin table names.
+The catalog API exposes the currently published version and only its registered, enabled tile layers. The response is a discovery document for clients; it does not proxy tile bytes. Each source includes its stable Martin source ID, TileJSON URL, layer zoom limits, geometry type, style metadata, and attribution. Clients should consume these URLs rather than hard-code Martin table names.
 
 The API resolves the version from the dataset's currently `published` version row and only returns layers registered in `layers` with `is_enabled = true`. A layer's optional `metadata.tile_source` must match the server-side allowlist (`osm_roads`, `osm_places`, `osm_buildings`, `osm_water`). For the initial OSM pilot, the layer slug may also map to one of those four known sources. Unknown or arbitrary table names are never passed through to Martin.
-
-Example response (illustrative values):
-
-```json
-{
-  "dataset_id": "00000000-0000-0000-0000-000000000001",
-  "dataset_slug": "bandung-osm",
-  "dataset_name": "Bandung OpenStreetMap",
-  "domain": "roads",
-  "version": "ingest-...",
-  "published_at": "2026-11-15T00:00:00Z",
-  "feature_count": 123456,
-  "source_checksum": "sha256:...",
-  "attribution": "© OpenStreetMap contributors",
-  "tilejson_base": "/api/idrisi/tiles",
-  "sources": [
-    {
-      "layer_slug": "roads",
-      "tile_source": "osm_roads",
-      "tilejson_url": "/api/idrisi/tiles/osm_roads",
-      "min_zoom": 0,
-      "max_zoom": 14
-    }
-  ]
-}
-```
 
 Martin remains private and reads only the `tiles` schema through `martin_tiles`. The publisher performs the transactional physical table swap into stable names in that schema. Consequently, the tile URL remains stable across dataset version changes; the catalog endpoint communicates which published version currently backs those stable sources. Clients needing reproducible historical maps must pin/archive a separate versioned tile package rather than assume that a stable live Martin URL serves old versions.
