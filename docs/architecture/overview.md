@@ -68,6 +68,10 @@ Do not create a second public gateway inside Idrisi. The gateway should not cont
 
 Long-running data acquisition and processing use a durable PostgreSQL job queue with lease-based claims, worker heartbeats, bounded retries, and worker-identity fencing. Queue records contain declarative job payloads only; credentials and executable commands remain in worker configuration. Public job submission is deferred until an authenticated operator API and concrete job handlers are available.
 
+### Rust job domain (`idrisi-jobs`)
+
+The dependency-light `idrisi-jobs` crate owns provider- and storage-independent job lifecycle stages and lease timing policy. PostgreSQL projections, SQL mappings, queue transactions, process configuration, and provider execution remain in the ingestion adapters and worker/publisher binaries. The domain crate must not acquire SQLx, Tokio, database, or provider dependencies.
+
 ### Dataset and layer catalog
 
 Stores dataset metadata, layer definitions, source attribution, license, coverage, temporal validity, versions, publication state, and service capabilities. PostGIS is the initial metadata and spatial query store.
