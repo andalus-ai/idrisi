@@ -1,4 +1,5 @@
 use chrono::Duration as ChronoDuration;
+use idrisi_jobs::LeasePolicy;
 use idrisi_ingestion::{
     acquisition::{download, DownloadPolicy},
     inspector::{inspect, InspectionPolicy},
@@ -110,6 +111,8 @@ impl Config {
         let pg_database = env::var("PGDATABASE").unwrap_or_else(|_| "idrisi".to_owned());
         let pg_username = env::var("PGUSER").unwrap_or_else(|_| "idrisi_ingest".to_owned());
         let pg_password = env::var("PGPASSWORD")?;
+        LeasePolicy::new(lease_duration, heartbeat_interval)?;
+
         if max_source_bytes == 0
             || poll_interval.is_zero()
             || heartbeat_interval.is_zero()
@@ -158,12 +161,6 @@ async fn main() -> Result<(), WorkerError> {
         .init();
 
     let config = Config::from_env()?;
-    if config.lease_duration.is_zero()
-        || config.lease_duration > Duration::from_secs(24 * 60 * 60)
-        || config.lease_duration < config.heartbeat_interval * 2
-    {
-        return Err("worker lease must be at least twice the heartbeat interval".into());
-    }
 
     let pool = PgPoolOptions::new()
         .max_connections(5)
