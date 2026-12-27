@@ -4,7 +4,6 @@
 //! worker is conditional on that token, so a worker whose lease expired cannot
 //! advance or publish a job after another worker has reclaimed it.
 
-use idrisi_jobs::JobStage;
 use sqlx::{FromRow, PgPool};
 use std::time::Duration;
 use uuid::Uuid;
