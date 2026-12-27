@@ -1,4 +1,5 @@
 use chrono::Duration as ChronoDuration;
+use idrisi_jobs::LeasePolicy;
 use idrisi_ingestion::{
     osm_import::{dataset_bounds, validate_import},
     repository::{ClaimedJob, JobRepository, JobStage},
@@ -41,15 +42,10 @@ impl Config {
                 .unwrap_or_else(|_| "30".to_owned())
                 .parse()?,
         );
-        if worker_id.trim().is_empty() || poll_interval.is_zero() || heartbeat_interval.is_zero() {
-            return Err("publisher identity and intervals must be valid".into());
+        if worker_id.trim().is_empty() || poll_interval.is_zero() {
+            return Err("publisher identity and poll interval must be valid".into());
         }
-        if lease_duration.is_zero()
-            || lease_duration > Duration::from_secs(24 * 60 * 60)
-            || lease_duration < heartbeat_interval * 2
-        {
-            return Err("publisher lease must be at least twice the heartbeat interval".into());
-        }
+        LeasePolicy::new(lease_duration, heartbeat_interval)?;
         Ok(Self {
             database_url,
             worker_id,
