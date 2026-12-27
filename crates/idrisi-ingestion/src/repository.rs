@@ -4,9 +4,12 @@
 //! worker is conditional on that token, so a worker whose lease expired cannot
 //! advance or publish a job after another worker has reclaimed it.
 
+use idrisi_jobs::JobStage;
 use sqlx::{FromRow, PgPool};
 use std::time::Duration;
 use uuid::Uuid;
+
+pub use idrisi_jobs::JobStage;
 
 #[derive(Debug, Clone, FromRow)]
 pub struct ClaimedJob {
@@ -25,26 +28,14 @@ pub struct ClaimedJob {
     pub lease_token: Uuid,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JobStage {
-    Acquiring,
-    Checksum,
-    Inspecting,
-    Importing,
-    Validating,
-    Publishing,
-}
-
-impl JobStage {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Acquiring => "acquiring",
-            Self::Checksum => "checksum",
-            Self::Inspecting => "inspecting",
-            Self::Importing => "importing",
-            Self::Validating => "validating",
-            Self::Publishing => "publishing",
-        }
+fn stage_as_str(stage: JobStage) -> &'static str {
+    match stage {
+        JobStage::Acquiring => "acquiring",
+        JobStage::Checksum => "checksum",
+        JobStage::Inspecting => "inspecting",
+        JobStage::Importing => "importing",
+        JobStage::Validating => "validating",
+        JobStage::Publishing => "publishing",
     }
 }
 
@@ -203,7 +194,7 @@ impl JobRepository {
         )
         .bind(job_id)
         .bind(lease_token)
-        .bind(stage.as_str())
+        .bind(stage_as_str(stage))
         .bind(progress_percent)
         .execute(&self.pool)
         .await?;
