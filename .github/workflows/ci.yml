@@ -79,4 +79,4 @@ jobs:
       - name: Install OpenAPI validator
         run: python -m pip install --disable-pip-version-check "openapi-spec-validator==0.7.2"
       - name: Validate canonical API contract
-        run: openapi-spec-validator api/openapi.yaml
+        run: openapi-spec-validator --schema 3.1 --validation-errors all schemas/openapi/idrisi-v1.yaml
